@@ -3815,6 +3815,9 @@ function collectPatienten(){
   const map = {};
   DATA.cells.forEach(c=>{
     if(!c.patNach || c.excluded) return;
+    // Fix 26.11.: Rehasport-/Anamnese-Rezepte zählen hier nicht mit. Sonst wurden reine Rehasport-
+    // Patienten über ihre Diagnose (BVB/LVB) oder Kasse („Privat") zu Dauerplan-Kandidaten.
+    if(isCheckerExcludedHM(c.heilmittel)) return;
     const k = c.patKey || patKeyFor(c);
     let p = map[k];
     if(!p){
@@ -3876,7 +3879,11 @@ function dauerplanPerHinweisAbgelehnt(patKey){
   // Mail Luis 07.10.: die Praxis schreibt meist „KEIN DP" – auch „DP = Nein", „DP: nein",
   // „DP erstmal nicht möglich", „Dauerplan abgelehnt" erkennen. („kommt auf uns zu für DP" zählt NICHT.)
   const t = (e.hinweis||'')+' '+(e.wv||'');
-  return /kein\w*\s+(dauerplan|DP\b)/i.test(t) || /(dauerplan|\bDP)\s*[=:\-–]?\s*(erst\s?mal\s+)?(nein|abgelehnt|nicht)\b/i.test(t);
+  // Fix 26.11.: auch „kein Interesse an DP", Tippfehler („keien DP"), ohne Leerzeichen („keinDP",
+  // „kein-DP") und „Dauer Plan" getrennt geschrieben.
+  const DPW = '(dauer\\s*plan|d\\.?\\s?p\\b)';
+  return new RegExp('\\b(kein\\w{0,2}|keien|kien)[\\s\\-_.:/]*(interesse\\s*(an|am|für|fuer)?\\s*)?'+DPW, 'i').test(t)
+      || new RegExp(DPW+'\\s*[=:\\-–]?\\s*(erst\\s?mal\\s+)?(nein|abgelehnt|nicht)\\b', 'i').test(t);
 }
 
 // Quartals-Helfer (fortlaufende Quartalsnummer, für Folge-VO-Logik)

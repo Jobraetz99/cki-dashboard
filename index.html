@@ -1016,7 +1016,8 @@ function patHinweisInline(patKey){
 }
 function isCheckerExcludedHM(hm){
   const s = String(hm==null?'':hm).toUpperCase().replace(/[\s\-\.]/g,'');
-  return s.startsWith('REHASPORT') || s.startsWith('ANAMNESE');
+  // Fix 27.11.: Rehasport heißt je nach Standort „REHASPORT" oder nur „REHA" → beides erkennen
+  return s.startsWith('REHA') || s.startsWith('ANAMNESE');
 }
 
 function isShoulder(c){if(!c)return false;return String(c).includes('M75')||String(c).includes('S42')||String(c).includes('S43')||String(c).includes('S46');}
@@ -4545,7 +4546,7 @@ function renderFolgeVO(){
 // Gezählt wird ab Ausstellungsdatum; abgelaufen ist die VO, wenn die Frist vorbei ODER alle
 // Einheiten verbraucht sind (je nachdem, was zuerst eintritt).
 let currentRehaFilter = 'aktiv';
-function isRehasportHM(hm){ return /^REHASPORT/.test(String(hm==null?'':hm).toUpperCase().replace(/[\s\-\.]/g,'')); }
+function isRehasportHM(hm){ return /^REHA/.test(String(hm==null?'':hm).toUpperCase().replace(/[\s\-\.]/g,'')); }   // „REHASPORT" oder „REHA" (je Standort)
 function rehaLaufzeitMonate(menge){
   if(menge>=120) return 36;
   if(menge===90) return 24;
@@ -4616,7 +4617,7 @@ function renderRehasport(){
   let liste = currentRehaFilter==='bald' ? bald : currentRehaFilter==='abgelaufen' ? abgel : aktiv;
   liste = liste.slice().sort((a,b)=> (a.tageGueltig??99999)-(b.tageGueltig??99999) || a.name.localeCompare(b.name));
   if(!liste.length){
-    h += `<div class="empty">Keine Rehasport-Verordnungen in dieser Ansicht${alle.length?'':' – im geladenen Export gibt es keine Rezepte mit Heilmittel „REHASPORT"'}.</div>`;
+    h += `<div class="empty">Keine Rehasport-Verordnungen in dieser Ansicht${alle.length?'':' – im geladenen Export gibt es keine Rezepte mit Heilmittel „REHASPORT" oder „REHA"'}.</div>`;
     document.getElementById('content').innerHTML = h; return;
   }
   liste.forEach(e=>{

@@ -2388,6 +2388,7 @@ function renderRezepte(){
   h += '<div class="rkpis">';
   const kpis = [
     {k:'nr',l:'🔥 Nachrücker',v:r.nr.length,co:'var(--fire)',s:'einplanbar'},
+    {k:'neu',l:'🆕 Neuaufnahmen',v:neuaufnahmenListe().filter(e=>e.typ==='neu'&&!e.fertig).length,co:'var(--teal)',s:'letzte 7 Tage · noch nicht fertig geplant'},
     {k:'blanko',l:'Auf Blanko-VO',v:r.blanko.length,co:'var(--purple)',s:'Rezept umstellen'},
     {k:'blankopot',l:'💎 Blanko-VO',v:r.blankopot.length,co:'var(--accent)',s:'nicht zu Ende geplant'},
     {k:'bvbpot',l:'📦 GRIMZ-Box',v:r.bvbpot.length,co:'var(--primary)',s:'BVB/LHB · Frequenz nicht ausgeschöpft'},
@@ -2541,6 +2542,7 @@ function toggleRezeptGroupExpand(key){
 }
 
 function showRezeptDetail(k){
+  if(k==='neu'){ currentRezeptCat = k; renderNeuaufnahmen(); return; }
   currentRezeptCat = k;
   const rez = analyzeRezepteFull(null, DATA.cells, {allActive:true});
 
@@ -4643,6 +4645,97 @@ function renderRehasport(){
     </div>`;
   });
   document.getElementById('content').innerHTML = h;
+}
+
+// ═══════════════════════════════════════════════════════════
+// NEUAUFNAHMEN & NEUE REZEPTE · letzte 7 Tage (Wunsch Chaled, Dez. 2026)
+// ═══════════════════════════════════════════════════════════
+// Neuaufnahme = Patient hatte in den letzten 7 Tagen seinen ALLERERSTEN Termin in der Praxis.
+// Bestandspatient mit neuem Rezept = war schon mal da, hat aber in den letzten 7 Tagen ein neues
+// Rezept angefangen. Fertig geplant ist beides erst, wenn ZWEI Masken stehen: das aktuelle Rezept
+// mit allen Terminen (z. B. 6 oder 10) UND eine Folgerezept-Maske mit ebenfalls allen Terminen.
+// „Folgerezept" = ein weiteres Rezept desselben Patienten mit demselben Heilmittel, dessen erster
+// Termin nach dem ersten Termin des aktuellen Rezepts liegt. Rehasport, Anamnese, Prävention und
+// Dauerpatienten sind ausgenommen. Grenze: Der Export reicht nur einige Monate zurück – wer davor
+// zuletzt da war, sieht wie eine Neuaufnahme aus.
+let currentNeuFilter = 'neu', currentNeuAlle = false;
+function neuaufnahmenListe(){
+  if(!DATA) return [];
+  const heute = new Date(window.__neuRef || Date.now()); heute.setHours(23,59,59,999);   // __neuRef nur für Tests
+  const winEnd = heute.getTime(), winStart = winEnd - 7*86400000 + 1;
+  const ersterBesuch = {}, rez = {};
+  const hmKurz = hm => String(hm||'').toUpperCase().split(/[\s\-]/)[0];
+  DATA.cells.forEach(c=>{
+    if(!c.patKey || c.belArt!=='R' || !c.belegt || !c.termIdent || !c.start || c.excluded) return;
+    const t = c.start.getTime();
+    if(!ersterBesuch[c.patKey] || t < ersterBesuch[c.patKey]) ersterBesuch[c.patKey] = t;   // auch Rehasport zählt als „war schon da"
+    if(!c.rezeptNr || isCheckerExcludedHM(c.heilmittel) || isPraevHM(c.heilmittel)) return;
+    const e = rez[c.rezeptNr] = rez[c.rezeptNr] || { nr:c.rezeptNr, patKey:c.patKey, name:(c.patVor+' '+c.patNach).trim(), geb:c.patGeb,
+      mobil:c.patMobil||'', hm:c.heilmittel||'', menge:c.menge||0, rezDatum:c.rezDatum||null, termine:new Set(), first:null, firstTh:'' };
+    if(!e.menge && c.menge) e.menge = c.menge;
+    if(!e.rezDatum && c.rezDatum) e.rezDatum = c.rezDatum;
+    e.termine.add(c.termIdent);
+    if(e.first===null || t < e.first){ e.first = t; e.firstTh = c.therapist||''; }
+  });
+  const byPat = {};
+  Object.values(rez).forEach(e=>{ (byPat[e.patKey] = byPat[e.patKey] || []).push(e); });
+  const sollVon = m => (m>0 && m<=60) ? m : 6;   // Platzhalter-Mengen (99/100/1000 …) → mind. 6 Termine
+  const out = [];
+  Object.values(rez).forEach(e=>{
+    if(e.first < winStart || e.first > winEnd) return;          // Rezept hat nicht in den letzten 7 Tagen angefangen
+    if(isDauerPatKey(e.patKey)) return;
+    const neu = ersterBesuch[e.patKey] >= winStart;
+    // bei einer Neuaufnahme zählt nur das erste Rezept (das zweite ist schon die Folge-Maske)
+    if(neu && (byPat[e.patKey]||[]).some(o=>o!==e && o.first < e.first)) return;
+    const folge = (byPat[e.patKey]||[]).filter(o=>o!==e && o.first > e.first && hmKurz(o.hm)===hmKurz(e.hm)).sort((a,b)=>a.first-b.first)[0] || null;
+    const soll1 = sollVon(e.menge), gebucht1 = e.termine.size;
+    const rezeptOk = gebucht1 >= soll1;
+    const folgeOk = !!folge && folge.termine.size >= sollVon(folge.menge);
+    out.push({ ...e, typ: neu ? 'neu' : 'bestand', soll1, gebucht1, rezeptOk, folge, folgeOk, fertig: rezeptOk && folgeOk });
+  });
+  return out.sort((a,b)=> (a.fertig-b.fertig) || (a.first-b.first));
+}
+function renderNeuaufnahmen(){
+  const alle = neuaufnahmenListe();
+  const neu = alle.filter(e=>e.typ==='neu'), bestand = alle.filter(e=>e.typ==='bestand');
+  const offen = l => l.filter(e=>!e.fertig).length;
+  const fd = t => new Date(t).toLocaleDateString('de-DE',{weekday:'short', day:'2-digit', month:'2-digit'});
+  let h = `<div class="d-t">🆕 Neuaufnahmen & neue Rezepte · letzte 7 Tage</div>`;
+  h += `<div style="background:var(--teal-bg);border:1px solid var(--teal);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:11px;color:var(--dark);line-height:1.6">
+    <b>Fertig geplant</b> ist ein Patient erst, wenn <b>zwei Masken</b> stehen: das aktuelle Rezept mit allen Terminen (z. B. 6 oder 10) <b>und</b> ein Folgerezept mit ebenfalls allen Terminen.
+    <b>Neuaufnahme</b> = allererster Termin in den letzten 7 Tagen · <b>Bestandspatient</b> = war schon da, hat ein neues Rezept angefangen. Rehasport, Prävention und Dauerpatienten sind ausgenommen.</div>`;
+  h += `<div class="nr-filters" style="margin-bottom:8px">`
+    + [['neu','🆕 Neuaufnahmen', neu],['bestand','🔁 Bestandspatienten mit neuem Rezept', bestand]]
+      .map(([f,l,L])=>`<button class="nr-filter${currentNeuFilter===f?' a':''}" onclick="currentNeuFilter='${f}';renderNeuaufnahmen()">${l} (${offen(L)} offen / ${L.length})</button>`).join('')
+    + `<button class="nr-filter${currentNeuAlle?' a':''}" onclick="currentNeuAlle=!currentNeuAlle;renderNeuaufnahmen()">${currentNeuAlle?'✓ auch fertig geplante':'auch fertig geplante zeigen'}</button></div>`;
+  let liste = currentNeuFilter==='bestand' ? bestand : neu;
+  if(!currentNeuAlle) liste = liste.filter(e=>!e.fertig);
+  if(!liste.length){
+    h += `<div class="empty">🎉 ${currentNeuAlle?'Keine Einträge in den letzten 7 Tagen.':'Alle sind fertig geplant – nichts offen.'}</div>`;
+    document.getElementById('rd').innerHTML = h; return;
+  }
+  liste.forEach(e=>{
+    const id = 'neu|'+e.nr;
+    const age = e.geb ? Math.floor((Date.now()-new Date(e.geb).getTime())/(365.25*86400000)) : null;
+    const ok = (b, txt) => `<span style="font-weight:800;color:${b?'var(--teal)':'var(--fire)'}">${b?'✅':'❌'} ${txt}</span>`;
+    const folgeTxt = e.folge ? `Folgerezept: ${e.folge.termine.size} von ${(e.folge.menge>0&&e.folge.menge<=60)?e.folge.menge:6} Terminen gebucht` : 'kein Folgerezept angelegt';
+    h += `<div class="pr${e.fertig||taskDone(id)?' pr-done':''}" style="border-left:3px solid ${e.fertig?'var(--teal)':'var(--fire)'}" data-lf-sel="${esc(e.name)}">
+      <div class="pr-i">
+        <div class="pr-n">${esc(e.name)} ${age?`<span style="font-size:9px;color:var(--muted);font-weight:600;margin-left:6px">${age}J</span>`:''}
+          <span style="font-size:9px;font-weight:800;margin-left:6px;color:${e.typ==='neu'?'var(--teal)':'var(--primary)'}">${e.typ==='neu'?'NEUAUFNAHME':'BESTANDSPATIENT'}</span></div>
+        <div class="pr-d">
+          <b>${esc(e.hm||'?')}</b> · ${e.typ==='neu'?'erster Termin':'Rezept begonnen'} <b>${fd(e.first)}</b>${e.firstTh?' · 👤 '+esc(e.firstTh):''}${voDat(e.rezDatum)}
+          <br>${ok(e.rezeptOk, `Rezept: ${e.gebucht1} von ${e.soll1} Terminen gebucht`)} &nbsp;·&nbsp; ${ok(e.folgeOk, folgeTxt)}
+          ${!e.folge && e.gebucht1 > e.soll1 ? `<br><span style="color:var(--amber);font-weight:700">⚠ ${e.gebucht1-e.soll1} Termine über die Verordnungsmenge auf derselben Maske gebucht – bitte als eigene Folgerezept-Maske anlegen</span>` : ''}
+          ${patHinweisInline(e.patKey)}
+        </div>
+      </div>
+      ${taskStatusSelect(id, e.name)}
+      ${e.mobil?`<a href="tel:${esc(String(e.mobil).replace(/[^+\d]/g,''))}" class="pr-tel" onclick="event.stopPropagation()">📞 ${esc(e.mobil)}</a>`:''}
+      ${patNotizField(e.patKey, e.name)}
+    </div>`;
+  });
+  document.getElementById('rd').innerHTML = h;
 }
 
 // ═══════════════════════════════════════════════════════════

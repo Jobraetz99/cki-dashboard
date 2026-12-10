@@ -4180,6 +4180,7 @@ function renderPotential(){
       <div class="ac-b">
         <div class="ac-t">${esc(p.name)}${age?' · '+age+'J':''}</div>
         <div class="ac-s">${chips} · ${p.nRez} Rezept${p.nRez!==1?'e':''}${p.kasse?' · '+esc(p.kasse):''}</div>
+        ${patHinweisInline(p.patKey)}
       </div>
       ${tel}
       ${dpStatusSelect(p.patKey, p.name)}

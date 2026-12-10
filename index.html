@@ -3743,6 +3743,9 @@ function dauerToggleHTML(){
 function renderDpToggle(){
   const el = document.getElementById('dpToggleBar'); if(!el) return;
   if(typeof DATA==='undefined' || !DATA){ el.innerHTML=''; return; }
+  // 10.12.: nur auf Reitern zeigen, deren Listen der Schalter wirklich filtert (Potential-Dauer,
+  // Rehasport, Verlauf, Controlling bleiben davon unberührt → dort nur verwirrend)
+  if(['potential','rehasport','verlauf','controlling'].includes(currentView)){ el.innerHTML=''; return; }
   const hidden = isDauerHidden();
   el.innerHTML = `<span class="dp-mini${hidden?'':' on'}" onclick="toggleHideDauer()" title="Dauerpatienten (Dauerplan/Maske D) sind ${hidden?'ausgeblendet · klicken zum Einblenden':'eingeblendet · klicken zum Ausblenden'}">${hidden?'🙈':'👁️'} DP</span>`;
 }

@@ -2388,7 +2388,7 @@ function renderRezepte(){
   h += '<div class="rkpis">';
   const kpis = [
     {k:'nr',l:'🔥 Nachrücker',v:r.nr.length,co:'var(--fire)',s:'einplanbar'},
-    {k:'neu',l:'🆕 Neuaufnahmen',v:neuaufnahmenListe().filter(e=>e.typ==='neu'&&!e.fertig).length,co:'var(--teal)',s:'letzte 7 Tage · noch nicht fertig geplant'},
+    {k:'neu',l:'🆕 Neuaufnahmen',v:neuaufnahmenListe().filter(e=>e.typ==='neu'&&!e.fertig).length,co:'var(--teal)',s:'letzte '+currentNeuTage+' Tage · noch nicht fertig geplant'},
     {k:'blanko',l:'Auf Blanko-VO',v:r.blanko.length,co:'var(--purple)',s:'Rezept umstellen'},
     {k:'blankopot',l:'💎 Blanko-VO',v:r.blankopot.length,co:'var(--accent)',s:'nicht zu Ende geplant'},
     {k:'bvbpot',l:'📦 GRIMZ-Box',v:r.bvbpot.length,co:'var(--primary)',s:'BVB/LHB · Frequenz nicht ausgeschöpft'},
@@ -4070,17 +4070,20 @@ function dauerOhneZukunft(){
   const hatZukunft = !!(maxAll && maxAll.getTime() > hT);   // Export enthält überhaupt Zukunftstermine?
   const DREI_WOCHEN=21*86400000;
   const stT=(potStich||new Date()).getTime();
-  const list=[]; let inaktiv=0;
+  const list=[]; let inaktiv=0, hinweisRaus=0;
   collectPatienten().forEach(p=>{
     if(!p.istDauer) return;                                  // nur Maske D
     if(p.lastPlan && p.lastPlan.getTime() > hT) return;      // hat noch Zukunftstermin → alles gut
+    // Fix 10.12. (Chaled): Dauerpatient mit THEORG-Hinweis „erstmal kein DP" / „KEIN DP" (pausiert/beendet)
+    // oder „nur Reha" / „keine Behandlung" gehört nicht in „Dauerpatienten ohne Termin".
+    if(dauerplanPerHinweisAbgelehnt(p.patKey) || patNurRehaOderKeineBeh(p.patKey)){ hinweisRaus++; return; }
     // Aktiv-Filter wie bei den Kandidaten: letzter wahrgenommener Termin ≤ 3 Wochen vor Stichtag
     if(!(p.lastBelegt && (stT - p.lastBelegt.getTime()) <= DREI_WOCHEN)){ inaktiv++; return; }
     list.push(p);
   });
   // Wer am längsten ohne Termin ist, steht oben
   list.sort((a,b)=>(a.lastPlan?a.lastPlan.getTime():0)-(b.lastPlan?b.lastPlan.getTime():0) || a.name.localeCompare(b.name));
-  return { list, inaktiv, hatZukunft };
+  return { list, inaktiv, hinweisRaus, hatZukunft };
 }
 function potTabBar(nKand, nDnf){
   const btn=(t,lbl)=>`<button class="nr-filter${potTab===t?' a':''}" style="font-weight:800" onclick="setPotTab('${t}')">${lbl}</button>`;
@@ -4658,11 +4661,12 @@ function renderRehasport(){
 // Termin nach dem ersten Termin des aktuellen Rezepts liegt. Rehasport, Anamnese, Prävention und
 // Dauerpatienten sind ausgenommen. Grenze: Der Export reicht nur einige Monate zurück – wer davor
 // zuletzt da war, sieht wie eine Neuaufnahme aus.
-let currentNeuFilter = 'neu', currentNeuAlle = false;
-function neuaufnahmenListe(){
+let currentNeuFilter = 'neu', currentNeuAlle = false, currentNeuTage = 7;   // Chaled 10.12.: Umschalter 7 / 14 Tage
+function neuaufnahmenListe(tage){
+  tage = tage || currentNeuTage;
   if(!DATA) return [];
   const heute = new Date(window.__neuRef || Date.now()); heute.setHours(23,59,59,999);   // __neuRef nur für Tests
-  const winEnd = heute.getTime(), winStart = winEnd - 7*86400000 + 1;
+  const winEnd = heute.getTime(), winStart = winEnd - tage*86400000 + 1;
   const ersterBesuch = {}, rez = {};
   const hmKurz = hm => String(hm||'').toUpperCase().split(/[\s\-]/)[0];
   DATA.cells.forEach(c=>{
@@ -4700,10 +4704,11 @@ function renderNeuaufnahmen(){
   const neu = alle.filter(e=>e.typ==='neu'), bestand = alle.filter(e=>e.typ==='bestand');
   const offen = l => l.filter(e=>!e.fertig).length;
   const fd = t => new Date(t).toLocaleDateString('de-DE',{weekday:'short', day:'2-digit', month:'2-digit'});
-  let h = `<div class="d-t">🆕 Neuaufnahmen & neue Rezepte · letzte 7 Tage</div>`;
+  let h = `<div class="d-t">🆕 Neuaufnahmen & neue Rezepte · letzte ${currentNeuTage} Tage</div>`;
+  h += `<div class="nr-filters" style="margin-bottom:6px">` + [7,14].map(t=>`<button class="nr-filter${currentNeuTage===t?' a':''}" onclick="currentNeuTage=${t};renderRezepte()">📅 letzte ${t} Tage</button>`).join('') + `</div>`;
   h += `<div style="background:var(--teal-bg);border:1px solid var(--teal);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:11px;color:var(--dark);line-height:1.6">
     <b>Fertig geplant</b> ist ein Patient erst, wenn <b>zwei Masken</b> stehen: das aktuelle Rezept mit allen Terminen (z. B. 6 oder 10) <b>und</b> ein Folgerezept mit ebenfalls allen Terminen.
-    <b>Neuaufnahme</b> = allererster Termin in den letzten 7 Tagen · <b>Bestandspatient</b> = war schon da, hat ein neues Rezept angefangen. Rehasport, Prävention und Dauerpatienten sind ausgenommen.</div>`;
+    <b>Neuaufnahme</b> = allererster Termin im gewählten Zeitraum · <b>Bestandspatient</b> = war schon da, hat ein neues Rezept angefangen. Rehasport, Prävention und Dauerpatienten sind ausgenommen.</div>`;
   h += `<div class="nr-filters" style="margin-bottom:8px">`
     + [['neu','🆕 Neuaufnahmen', neu],['bestand','🔁 Bestandspatienten mit neuem Rezept', bestand]]
       .map(([f,l,L])=>`<button class="nr-filter${currentNeuFilter===f?' a':''}" onclick="currentNeuFilter='${f}';renderNeuaufnahmen()">${l} (${offen(L)} offen / ${L.length})</button>`).join('')
@@ -4724,7 +4729,7 @@ function renderNeuaufnahmen(){
         <div class="pr-n">${esc(e.name)} ${age?`<span style="font-size:9px;color:var(--muted);font-weight:600;margin-left:6px">${age}J</span>`:''}
           <span style="font-size:9px;font-weight:800;margin-left:6px;color:${e.typ==='neu'?'var(--teal)':'var(--primary)'}">${e.typ==='neu'?'NEUAUFNAHME':'BESTANDSPATIENT'}</span></div>
         <div class="pr-d">
-          <b>${esc(e.hm||'?')}</b> · ${e.typ==='neu'?'erster Termin':'Rezept begonnen'} <b>${fd(e.first)}</b>${e.firstTh?' · 👤 '+esc(e.firstTh):''}${voDat(e.rezDatum)}
+          <b>${esc(e.hm||'?')}</b> · ${e.typ==='neu'?'erster Termin':'Rezept begonnen'} <b>${fd(e.first)}</b> <span style="color:var(--muted)">(vor ${Math.max(0,Math.floor((Date.now()-e.first)/86400000))} Tagen)</span>${e.firstTh?' · 👤 '+esc(e.firstTh):''}${voDat(e.rezDatum)}
           <br>${ok(e.rezeptOk, `Rezept: ${e.gebucht1} von ${e.soll1} Terminen gebucht`)} &nbsp;·&nbsp; ${ok(e.folgeOk, folgeTxt)}
           ${!e.folge && e.gebucht1 > e.soll1 ? `<br><span style="color:var(--amber);font-weight:700">⚠ ${e.gebucht1-e.soll1} Termine über die Verordnungsmenge auf derselben Maske gebucht – bitte als eigene Folgerezept-Maske anlegen</span>` : ''}
           ${patHinweisInline(e.patKey)}
@@ -5761,7 +5766,7 @@ function setTzArea(a){ tzArea=(a==='tg'||a==='bo')?a:'alle'; lsSet('cki_tzarea',
 // Voreinstellung je Kategorie (per Dropdown jederzeit änderbar)
 const TZ_AREA_DEFAULTS = { std_tg:'tg', std_bo:'bo', std_sp:'tg', std_fs:'tg', std_ss:'tg',
   gapHeute:'tg', gapMorgen:'tg', abr:'bo', ft:'bo', fvo:'bo', dauer:'tg',
-  blum:'bo', blpl:'bo', grimz:'bo', kap:'bo' };
+  blum:'bo', blpl:'bo', grimz:'bo', kap:'bo', neu:'bo' };
 // Punkt 5 (Call 15.09.): Lücken-Kategorien sind IMMER Tagesgeschäft (nicht umstellbar)
 const TZ_AREA_LOCKED = { gapHeute:'tg', gapMorgen:'tg' };
 function getCatArea(k){ if(TZ_AREA_LOCKED[k]) return TZ_AREA_LOCKED[k]; const v=lsGet('cki_catarea_'+k, TZ_AREA_DEFAULTS[k]||'tg'); return (v==='bo')?'bo':'tg'; }
@@ -6671,6 +6676,17 @@ function buildAufgabenSections(a){
         tdef: r.nextTermin ? timeBlockOfHour(r.nextTermin.getHours() + r.nextTermin.getMinutes()/60) : undefined,
         sub:`${r.erbracht}/${r.echteMenge}${voDat(r.rezDatum)} · ${r.mobil?esc(r.mobil):'keine Nummer'}`,
         notiz: patNotizField(r.patKey, r.name) })) },
+    // Dez. 2026 (Wunsch Chaled): Neuaufnahmen & neue Rezepte der letzten 14 Tage, die noch nicht
+    // fertig geplant sind (zwei Masken: Rezept + Folgerezept mit allen Terminen). Dieselbe ID
+    // neu|<Rezept> wie im Reiter Rezepte → Status & Notiz synchronisieren sich gegenseitig.
+    { key:'neu', ico:'🆕', color:'var(--teal)', ttl:'Neuaufnahmen & neue Rezepte (14 Tage) · Rezept + Folgerezept planen', go:"switchView('rezepte');setRezeptCat('neu')",
+      items: neuaufnahmenListe(14).filter(e=>!e.fertig).map(e=>({
+        id:'neu|'+e.nr, statusSel: taskStatusSelect('neu|'+e.nr, e.name),
+        main:esc(e.name)+` <span style="font-size:9px;font-weight:800;color:${e.typ==='neu'?'var(--teal)':'var(--primary)'}">${e.typ==='neu'?'NEUAUFNAHME':'BESTANDSPATIENT'}</span>`,
+        sub:`${e.hm?esc(e.hm)+' · ':''}Rezept ${e.gebucht1}/${e.soll1} ${e.rezeptOk?'✅':'❌'} · `
+           + (e.folge ? `Folgerezept ${e.folge.termine.size}/${(e.folge.menge>0&&e.folge.menge<=60)?e.folge.menge:6} ${e.folgeOk?'✅':'❌'}` : 'kein Folgerezept ❌')
+           + ` · ${e.mobil?esc(e.mobil):'keine Nummer'}`,
+        notiz: patNotizField(e.patKey, e.name) })) },
     { key:'blum', ico:'📄', color:'var(--purple)', ttl:'Rezeptänderungen nachhalten · auf Blanko-VO umstellen', go:"switchView('rezepte')",
       items: blUm.map(p=>({
         id:'blum|'+p.rezeptNr,
@@ -6711,14 +6727,14 @@ function buildAufgabenSections(a){
   // bleibt mit Haken „laut Export erledigt" stehen → der Fortschrittsbalken läuft weiter.
   // Taucht sie später wieder auf (z. B. Termin abgesagt), wird sie automatisch wieder offen.
   sections.concat(gapSecs).forEach(sec=>{
-    if(['gapHeute','gapMorgen','abr','ft','grimz','blum','blpl'].includes(sec.key)) aufMerkliste(sec.key, sec.items);
+    if(['gapHeute','gapMorgen','abr','ft','grimz','blum','blpl','neu'].includes(sec.key)) aufMerkliste(sec.key, sec.items);
   });
 
   // Einheitlicher Aufgaben-Status (offen / in Bearbeitung / erledigt / abgelehnt) – dieselbe
   // Auswahl hängt in den Reitern an derselben ID. Klick auf die Zeile hakt weiterhin ab.
   sections.concat(gapSecs).forEach(sec=>{
-    if(!['gapHeute','gapMorgen','abr','ft','grimz','kap'].includes(sec.key)) return;
-    sec.items.forEach(it=>{ it.statusSel = taskStatusSelect(it.id, String(it.main).replace(/<[^>]+>/g,'')); it.clickToggle = true; });
+    if(!['gapHeute','gapMorgen','abr','ft','grimz','kap','neu'].includes(sec.key)) return;
+    sec.items.forEach(it=>{ it.statusSel = it.statusSel || taskStatusSelect(it.id, String(it.main).replace(/<[^>]+>/g,'')); it.clickToggle = true; });
   });
 
   // ── Standardaufgaben aus der Arbeitsaufteilung (Vorlage) ──
@@ -6923,7 +6939,7 @@ function renderAufgaben(){
       tgTotal++; if(isDone) tgDone++;
     }
     // Backoffice: std_bo, abr, Blanko-Aufgaben, Kapazität
-    if(s.key==='std_bo'||s.key==='abr'||s.key==='ft'||s.key==='blum'||s.key==='blpl'||s.key==='grimz'||s.key==='kap'){
+    if(s.key==='std_bo'||s.key==='abr'||s.key==='ft'||s.key==='blum'||s.key==='blpl'||s.key==='grimz'||s.key==='kap'||s.key==='neu'){
       boTotal++; if(isDone) boDone++;
     }
   }));

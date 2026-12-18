@@ -957,7 +957,8 @@ function pickPhone(...cands){
 // Leistungen, die im Rezept-Checker nichts verloren haben (kein Heilmittel-VO
 // im klassischen Sinn): Rehasport und Anamnese komplett ausblenden.
 // Präventions-Leistungen (PRÄ1 … PRÄ6): kein Rezept zum Abrechnen (Okt 2026)
-function isPraevHM(hm){ return /^\s*PRÄ/i.test(String(hm||'')); }
+// Fix 18.12.: Sankt Augustin führt die Rückenschule als „RÜCK" (Kurs, keine Verordnung) → wie Prävention
+function isPraevHM(hm){ return /^\s*(PRÄ|RÜCK|RUECK)/i.test(String(hm||'')); }
 // Rezeptions-Spalte im THEORG-Kalender (heißt je Standort „Rezi", „Rezi 1", „Rezeption" …)
 // Letzter BESUCH des Patienten in der Praxis (Wunsch 16.10.): über ALLE Rezepte, nur Termine bis
 // heute (gebuchte Zukunftstermine sind im Export auch „belegt" und zählen hier nicht).
@@ -1017,7 +1018,8 @@ function patHinweisInline(patKey){
 function isCheckerExcludedHM(hm){
   const s = String(hm==null?'':hm).toUpperCase().replace(/[\s\-\.]/g,'');
   // Fix 27.11.: Rehasport heißt je nach Standort „REHASPORT" oder nur „REHA" → beides erkennen
-  return s.startsWith('REHA') || s.startsWith('ANAMNESE');
+  // Fix 18.12.: Sankt Augustin kürzt Rehasport mit „RS" ab
+  return isRehasportHM(hm) || s.startsWith('ANAMNESE');
 }
 
 function isShoulder(c){if(!c)return false;return String(c).includes('M75')||String(c).includes('S42')||String(c).includes('S43')||String(c).includes('S46');}
@@ -1259,7 +1261,7 @@ function parseData(rows, sheetName){
     pNach:41, pVor:42, pGeb:43, pTel1:48, pTel2:49, pMobil:50, pMail:51,
     hinweis:52, wiedervorlage:53,
     artVerord:86, hausbesuch:87, indikation:91,
-    rezNrKomplett:81, rezDatum:84, icd:92, diagnose:93, menge1:95, leistung1:96, freq1:97,
+    rezNrKomplett:81, rezDatum:84, rezErf:85, icd:92, diagnose:93, menge1:95, leistung1:96, freq1:97,
     kasse:122, befreit:126, befVon:127, befBis:128, rtPreis:26, rezWert:133, zuzahlung:134, anzahlung:135,
     bearbStatus:132, quittungNr:136, rechnungNr:137, abrechnungsdatum:138,
     artzNach:161, lizenz:166, team:167,
@@ -1272,7 +1274,7 @@ function parseData(rows, sheetName){
     pNach:29, pVor:30, pGeb:31, pTel1:36, pTel2:37, pMobil:38, pMail:39,
     hinweis:40, wiedervorlage:41,
     artVerord:73, hausbesuch:74, indikation:78,
-    rezNrKomplett:69, rezDatum:71, icd:79, diagnose:80, menge1:82, leistung1:83, freq1:84,
+    rezNrKomplett:69, rezDatum:71, rezErf:72, icd:79, diagnose:80, menge1:82, leistung1:83, freq1:84,
     kasse:110, befreit:112, rezWert:119, zuzahlung:120, anzahlung:121,
     bearbStatus:118, quittungNr:122, rechnungNr:123, abrechnungsdatum:124,
     artzNach:145, lizenz:148
@@ -1341,6 +1343,7 @@ function parseData(rows, sheetName){
       wahrgenommen: r[COL.ptWahrgenommen]==='J',
       rezeptNr: r[COL.rezNrKomplett]||'',
       rezDatum: r[COL.rezDatum] ? parseDate(r[COL.rezDatum]) : null,
+      rezErf: r[COL.rezErf] ? parseDate(r[COL.rezErf]) : null,   // Erfassungsdatum des Rezepts in THEORG
       icd: r[COL.icd]||'',
       diagnose: r[COL.diagnose]||'',
       menge: r[COL.menge1] ? parseInt(r[COL.menge1]) : null,
@@ -4555,7 +4558,7 @@ function renderFolgeVO(){
 // Gezählt wird ab Ausstellungsdatum; abgelaufen ist die VO, wenn die Frist vorbei ODER alle
 // Einheiten verbraucht sind (je nachdem, was zuerst eintritt).
 let currentRehaFilter = 'aktiv';
-function isRehasportHM(hm){ return /^REHA/.test(String(hm==null?'':hm).toUpperCase().replace(/[\s\-\.]/g,'')); }   // „REHASPORT" oder „REHA" (je Standort)
+function isRehasportHM(hm){ const s = String(hm==null?'':hm).toUpperCase().replace(/[\s\-\.]/g,''); return /^REHA/.test(s) || /^RS\d*$/.test(s); }   // „REHASPORT", „REHA" oder „RS" (je Standort)
 function rehaLaufzeitMonate(menge){
   if(menge>=120) return 36;
   if(menge===90) return 24;
@@ -4665,6 +4668,7 @@ function renderRehasport(){
 // Termin nach dem ersten Termin des aktuellen Rezepts liegt. Rehasport, Anamnese, Prävention und
 // Dauerpatienten sind ausgenommen. Grenze: Der Export reicht nur einige Monate zurück – wer davor
 // zuletzt da war, sieht wie eine Neuaufnahme aus.
+function rezSuffix(nr){ const m = /-(\d+)$/.exec(String(nr||'')); return m ? +m[1] : 0; }
 let currentNeuFilter = 'neu', currentNeuAlle = false, currentNeuTage = 7;   // Chaled 10.12.: Umschalter 7 / 14 Tage
 function neuaufnahmenListe(tage){
   tage = tage || currentNeuTage;
@@ -4672,6 +4676,8 @@ function neuaufnahmenListe(tage){
   const heute = new Date(window.__neuRef || Date.now()); heute.setHours(23,59,59,999);   // __neuRef nur für Tests
   const winEnd = heute.getTime(), winStart = winEnd - tage*86400000 + 1;
   const ersterBesuch = {}, rez = {};
+  let expStart = Infinity;
+  DATA.cells.forEach(c=>{ if(c.start && c.start.getTime() < expStart) expStart = c.start.getTime(); });
   const hmKurz = hm => String(hm||'').toUpperCase().split(/[\s\-]/)[0];
   DATA.cells.forEach(c=>{
     if(!c.patKey || c.belArt!=='R' || !c.belegt || !c.termIdent || !c.start || c.excluded) return;
@@ -4682,6 +4688,7 @@ function neuaufnahmenListe(tage){
       mobil:c.patMobil||'', hm:c.heilmittel||'', menge:c.menge||0, rezDatum:c.rezDatum||null, termine:new Set(), first:null, firstTh:'' };
     if(!e.menge && c.menge) e.menge = c.menge;
     if(!e.rezDatum && c.rezDatum) e.rezDatum = c.rezDatum;
+    if(!e.rezErf && c.rezErf) e.rezErf = c.rezErf;
     e.termine.add(c.termIdent);
     if(e.first===null || t < e.first){ e.first = t; e.firstTh = c.therapist||''; }
   });
@@ -4692,9 +4699,23 @@ function neuaufnahmenListe(tage){
   Object.values(rez).forEach(e=>{
     if(e.first < winStart || e.first > winEnd) return;          // Rezept hat nicht in den letzten 7 Tagen angefangen
     if(isDauerPatKey(e.patKey)) return;
-    const neu = ersterBesuch[e.patKey] >= winStart;
-    // bei einer Neuaufnahme zählt nur das erste Rezept (das zweite ist schon die Folge-Maske)
-    if(neu && (byPat[e.patKey]||[]).some(o=>o!==e && o.first < e.first)) return;
+    // Fix 18.12.: Wurde das Rezept mehr als 14 Tage VOR dem Exportbeginn erfasst, können frühere
+    // Termine schlicht nicht im Export stehen (Export reicht z. B. nur bis 20.11. zurück) → nicht
+    // als neu werten. Wartezeit bis zum Ersttermin von bis zu 2 Wochen bleibt erlaubt.
+    if(e.rezErf && e.rezErf.getTime() < expStart - 14*86400000) return;
+    // Fix 18.12. (Meldung Sankt Augustin): Der Export reicht oft nur wenige Wochen zurück, dann sah
+    // fast jeder wie eine Neuaufnahme aus. THEORG nummeriert Rezepte je Patient fortlaufend
+    // („<Patientennr>-<lfd. Nr.>"): Rezept Nr. 1 = allererstes Rezept = echte Neuaufnahme.
+    const suf = rezSuffix(e.nr);
+    let neu;
+    if(suf){
+      neu = suf === 1;
+      // weiteres Rezept einer Neuaufnahme aus demselben Zeitraum (parallel oder Folge) → gehört zur Neuaufnahme
+      if(!neu && (byPat[e.patKey]||[]).some(o=>o!==e && rezSuffix(o.nr)===1 && o.first >= winStart)) return;
+    } else {
+      neu = ersterBesuch[e.patKey] >= winStart;   // Rückfall, falls die Nummer kein „-<Nr.>" hat
+      if(neu && (byPat[e.patKey]||[]).some(o=>o!==e && o.first < e.first)) return;
+    }
     const folge = (byPat[e.patKey]||[]).filter(o=>o!==e && o.first > e.first && hmKurz(o.hm)===hmKurz(e.hm)).sort((a,b)=>a.first-b.first)[0] || null;
     const soll1 = sollVon(e.menge), gebucht1 = e.termine.size;
     const rezeptOk = gebucht1 >= soll1;

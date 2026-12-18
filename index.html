@@ -4669,7 +4669,7 @@ function renderRehasport(){
 // Dauerpatienten sind ausgenommen. Grenze: Der Export reicht nur einige Monate zurück – wer davor
 // zuletzt da war, sieht wie eine Neuaufnahme aus.
 function rezSuffix(nr){ const m = /-(\d+)$/.exec(String(nr||'')); return m ? +m[1] : 0; }
-let currentNeuFilter = 'neu', currentNeuAlle = false, currentNeuTage = 7;   // Chaled 10.12.: Umschalter 7 / 14 Tage
+let currentNeuFilter = 'neu', currentNeuFolge = 'offen', currentNeuTage = 7;   // Folge-Filter (Chaled 17.12.): offen | ohne | mit | alle   // Chaled 10.12.: Umschalter 7 / 14 Tage
 function neuaufnahmenListe(tage){
   tage = tage || currentNeuTage;
   if(!DATA) return [];
@@ -4737,11 +4737,20 @@ function renderNeuaufnahmen(){
   h += `<div class="nr-filters" style="margin-bottom:8px">`
     + [['neu','🆕 Neuaufnahmen', neu],['bestand','🔁 Bestandspatienten mit neuem Rezept', bestand]]
       .map(([f,l,L])=>`<button class="nr-filter${currentNeuFilter===f?' a':''}" onclick="currentNeuFilter='${f}';renderNeuaufnahmen()">${l} (${offen(L)} offen / ${L.length})</button>`).join('')
-    + `<button class="nr-filter${currentNeuAlle?' a':''}" onclick="currentNeuAlle=!currentNeuAlle;renderNeuaufnahmen()">${currentNeuAlle?'✓ auch fertig geplante':'auch fertig geplante zeigen'}</button></div>`;
-  let liste = currentNeuFilter==='bestand' ? bestand : neu;
-  if(!currentNeuAlle) liste = liste.filter(e=>!e.fertig);
+    + `</div>`;
+  // Zusatzbalken (Wunsch Chaled 17.12.): auch Neuaufnahmen MIT Folgerezept anzeigen können
+  const basis = currentNeuFilter==='bestand' ? bestand : neu;
+  const FOLGE_F = {
+    offen: ['⏳ noch nicht fertig geplant', e=>!e.fertig],
+    ohne:  ['❌ ohne Folgerezept',          e=>!e.folge],
+    mit:   ['✅ mit Folgerezept',           e=>!!e.folge],
+    alle:  ['📋 alle',                       e=>true]
+  };
+  h += `<div class="nr-filters" style="margin-bottom:8px">` + Object.entries(FOLGE_F).map(([k,[l,fn]])=>
+      `<button class="nr-filter${currentNeuFolge===k?' a':''}" onclick="currentNeuFolge='${k}';renderNeuaufnahmen()">${l} (${basis.filter(fn).length})</button>`).join('') + `</div>`;
+  let liste = basis.filter((FOLGE_F[currentNeuFolge]||FOLGE_F.offen)[1]);
   if(!liste.length){
-    h += `<div class="empty">🎉 ${currentNeuAlle?'Keine Einträge in den letzten 7 Tagen.':'Alle sind fertig geplant – nichts offen.'}</div>`;
+    h += `<div class="empty">${currentNeuFolge==='offen'?'🎉 Alle sind fertig geplant – nichts offen.':'Keine Einträge in dieser Auswahl.'}</div>`;
     document.getElementById('rd').innerHTML = h; return;
   }
   liste.forEach(e=>{
